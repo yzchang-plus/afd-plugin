@@ -1198,7 +1198,16 @@ class CAMP2pAFDControlPlane(AFDControlPlane):
 
     def _physical_payload(self, payload: AFDControlPayload) -> AFDControlPayload:
         connector = self.connector
-        if connector.ratio <= 1 or len(payload.dp_metadata_list) <= 1:
+        # Non-divisible topologies cannot reshape the counts into a
+        # (ratio, ffn_size) matrix (e.g. 7 sources into 3x2), and the
+        # per-group equal chunks requirement is only defined for even
+        # fan-in. Skip equalisation; the receiving sum in
+        # _num_tokens_for_ffn_rank handles the uneven source counts.
+        if (
+            connector.ratio <= 1
+            or connector.attn_size % connector.ffn_size
+            or len(payload.dp_metadata_list) <= 1
+        ):
             return payload
         # Live request-boundary stages can differ across A ranks. CAMP kernels
         # require equal chunks within each strided FFN receiving group. Keep
@@ -1353,7 +1362,15 @@ def _num_tokens_for_ffn_rank(
         counts = [counts[i // tp_size] for i in range(attention_size)]
     if len(counts) < attention_size:
         return max(1, fallback)
-    if attention_size >= ffn_size and attention_size % ffn_size == 0:
+    if attention_size >= ffn_size:
+        # Non-divisible A:F included. The A2E/E2A kernels already express
+        # uneven fan-in (a2e.h:71-77, e2a.h:99-103): attnToMoeRatio =
+        # ceil(A/F), decremented once for FFN ranks in the remainder zone
+        # (rank % F >= A % F). The strided slice below yields exactly that
+        # per-rank source count (ceil for the first A % F ranks, floor for
+        # the rest), so mirroring it here lets the kernel receive a total it
+        # can split evenly across its windows (batch_size /
+        # attnToMoeRatio) instead of falling back to an invented count.
         return max(1, sum(counts[ffn_rank:attention_size:ffn_size]))
     return max(1, fallback)
 

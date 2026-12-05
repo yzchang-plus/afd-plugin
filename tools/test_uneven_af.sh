@@ -42,7 +42,7 @@ AFD_CFG=$(printf '{"afd":{"role":"%s","connector":"CAMP2pAFDConnector","host":"1
 
 COMMON_ARGS="--enforce-eager --max-model-len 4096 --max-num-batched-tokens 16 \
   --max-num-seqs 16 --gpu-memory-utilization 0.2 --no-enable-prefix-caching \
-  --data-parallel-backend ray --distributed-executor-backend uni \
+  --distributed-executor-backend uni \
   --enable-expert-parallel"
 
 # ---------- F 侧(端口 8001,不能和 A 的 8000 冲突!) ----------

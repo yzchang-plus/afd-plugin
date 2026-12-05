@@ -20,8 +20,10 @@ case "$TOPO" in
 esac
 F_DP=2; F_RANKS=2
 
-# ---------- 清场 ----------
-pkill -f vllm 2>/dev/null; sleep 3; pkill -9 -f vllm 2>/dev/null
+# ---------- 清场(含 Ray worker;pkill -f vllm 杀不到 ray:: 进程) ----------
+pkill -f vllm 2>/dev/null; sleep 2
+pkill -f "ray::" 2>/dev/null; sleep 1
+pkill -9 -f vllm 2>/dev/null; pkill -9 -f "ray::" 2>/dev/null
 ray stop --force 2>/dev/null; sleep 2
 rm -f /tmp/afd_r_*.json
 
@@ -32,6 +34,9 @@ source /usr/local/Ascend/ascend-toolkit/set_env.sh
 export VLLM_PLUGINS=ascend,afd VLLM_USE_V1=1
 export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
 export ASCEND_GLOBAL_LOG_LEVEL=3
+# 对齐 mn_serve 已知好配置:全卡显式可见(覆盖调用 shell 可能残留的部分卡 export,
+# 否则 Ray 分配与 CANN 视图错位,worker 会拿到空设备区间 → aclInit 107001)
+export ASCEND_RT_VISIBLE_DEVICES=${CARDS:-0,1,2,3,4,5,6,7}
 
 AFD_CFG=$(printf '{"afd":{"role":"%s","connector":"CAMP2pAFDConnector","host":"127.0.0.1","port":%d,"num_attention_ranks":%d,"num_ffn_ranks":%d,"compute_gate_on_attention":false}}' ROLE $PORT $A_RANKS $F_RANKS)
 

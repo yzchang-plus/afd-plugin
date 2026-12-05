@@ -34,6 +34,9 @@ source /usr/local/Ascend/ascend-toolkit/set_env.sh
 export VLLM_PLUGINS=ascend,afd VLLM_USE_V1=1
 export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
 export ASCEND_GLOBAL_LOG_LEVEL=3
+# F 引擎阻塞在 connector 等待循环时,mp execute_model RPC 默认 1836s 超时会把引擎杀掉
+# (闲置 ~30 分钟后部署死亡,gloo 报 Connection closed by peer)。拉到 3000s,且就绪后立即测试。
+export VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS=3000
 # mp DP 后端下两个 serve 是独立进程,各自从自己的可见列表从头选卡——
 # 不分侧限卡会双双选中卡 0(A 的 DP0 和 F 的 DP0 撞物理设备,
 # HCCL 报 "same physical device ID")。每侧独立 ASCEND_RT_VISIBLE_DEVICES。

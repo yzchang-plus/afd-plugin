@@ -11,7 +11,7 @@ TOPO=${1:-2a2f}
 ROOT=/new_data/cyz/verify030b
 MODEL=/new_data/weight/DSV2LiteWeight
 PORT=6241          # AFD connector rendezvous
-HEALTH_TIMEOUT_MIN=20
+HEALTH_TIMEOUT_MIN=30
 
 case "$TOPO" in
   2a2f) A_DP=2; A_RANKS=2; A_CARDS="0,1";   F_CARDS="2,3" ;;
@@ -70,10 +70,10 @@ echo "[$(date +%T)] A 侧已拉起(pid $!),日志 /tmp/afd_a_serve.log"
 echo "[$(date +%T)] 等待就绪(拓扑 $TOPO,最长 ${HEALTH_TIMEOUT_MIN} 分钟;每 30s 报活)..."
 CODE=000
 for i in $(seq 1 $((HEALTH_TIMEOUT_MIN * 12))); do
-  CODE=$(curl -s -o /dev/null -w "%{http_code}" -m 2 http://127.0.0.1:8000/health 2>/dev/null)
+  CODE=$(curl -s -o /dev/null -w "%{http_code}" -m 15 http://127.0.0.1:8000/health 2>/dev/null)
   [ "$CODE" = "200" ] && break
-  if [ $((i % 36)) -eq 0 ]; then
-    echo "[$(date +%T)] 仍在等...A 侧日志尾:"; tail -2 /tmp/afd_a_serve.log | sed 's/^/    /'
+  if [ $((i % 6)) -eq 0 ]; then
+    echo "[$(date +%T)] 仍在等...code=$CODE,A 侧日志尾:"; tail -2 /tmp/afd_a_serve.log | sed 's/^/    /'
   fi
   sleep 5
 done

@@ -77,6 +77,15 @@ class AFDEngineCoreActor(DPMoEEngineCoreActor):
             )
             .remote()
         )
+        # AFD-DEBUG(test/uneven-af-032): pin down empty-device crashes. If ids
+        # comes back empty the join below writes an empty string and the
+        # worker's CANN runtime sees zero devices (aclInit 107001, [0, 0)).
+        print(
+            f"[AFD-DEBUG] _set_visible_devices: device_key={device_key} "
+            f"ids={ids} env_before="
+            f"{os.environ.get(current_platform.device_control_env_var, '<unset>')}",
+            flush=True,
+        )
         os.environ[current_platform.device_control_env_var] = ",".join(ids)
         parallel = vllm_config.parallel_config
         parallel.assigned_physical_gpu_ids = [int(device) for device in ids]

@@ -1024,7 +1024,16 @@ class CAMP2pAFDControlPlane(AFDControlPlane):
 
     def _physical_payload(self, payload: AFDControlPayload) -> AFDControlPayload:
         connector = self.connector
-        if connector.ratio <= 1 or len(payload.dp_metadata_list) <= 1:
+        # Non-divisible topologies cannot reshape the counts into a
+        # (ratio, ffn_size) matrix (e.g. 7 sources into 3x2), and the
+        # per-group equal chunks requirement is only defined for even
+        # fan-in. Skip equalisation; the receiving sum in
+        # _num_tokens_for_ffn_rank handles the uneven source counts.
+        if (
+            connector.ratio <= 1
+            or connector.attn_size % connector.ffn_size
+            or len(payload.dp_metadata_list) <= 1
+        ):
             return payload
         # Live request-boundary stages can differ across A ranks. CAMP kernels
         # require equal chunks within each strided FFN receiving group. Keep
@@ -1195,21 +1204,31 @@ def _num_tokens_for_ffn_rank(
     if attention_size == ffn_size:
         # 1:1 mapping: no padding happens on the Attention side.
         return max(1, counts[ffn_rank])
-    if attention_size > ffn_size and attention_size % ffn_size == 0:
-        # N:1 mapping. This must match the sender exactly: the kernel writes a
-        # fixed share per source into expand_x, and a smaller value here means
-        # out-of-bounds writes. The two multi-rank cases publish differently:
+    if attention_size > ffn_size:
+        # N:1 mapping, including non-divisible A:F. The A2E/E2A kernels
+        # already express uneven fan-in (a2e.h:71-77, e2a.h:99-103):
+        # attnToMoeRatio = ceil(A/F), decremented once for FFN ranks in the
+        # remainder zone (rank % F >= A % F). The strided slice below yields
+        # exactly that per-rank source count (ceil for the first A % F
+        # ranks, floor for the rest), so mirroring it here lets the kernel
+        # receive a total it can split evenly across its windows
+        # (batch_size / attnToMoeRatio) instead of falling back to an
+        # invented count.
         if len(dp_metadata_list) > 1:
             # Ubatched traffic. send_attn_output skips the uniform publication
             # there (it would fight send_attn_output_impl's own per-group
-            # count), so each Attention rank sends its own physical count, and
-            # _physical_payload has already equalised those within each
-            # receiving group. Sum this rank's own strided sources.
-            return max(1, sum(counts[ffn_rank::ffn_size]))
+            # count), so each Attention rank sends its own physical count.
+            # Equalisation within each receiving group is only defined for
+            # divisible topologies (_physical_payload); for uneven ones the
+            # raw strided sum is the best available estimate.
+            return max(1, sum(counts[ffn_rank:attention_size:ffn_size]))
         # Single stage: every Attention rank padded up to one uniform count
-        # (see send_attn_output), so this rank receives that count from each of
-        # attention_size / ffn_size sources.
-        return max(1, max(counts)) * (attention_size // ffn_size)
+        # (see send_attn_output), so this rank receives that count from each
+        # of its strided sources. For divisible topologies the source count
+        # is attention_size // ffn_size for every rank; for uneven ones the
+        # first (attention_size % ffn_size) FFN ranks own one extra source.
+        n_sources = (attention_size - ffn_rank + ffn_size - 1) // ffn_size
+        return max(1, max(counts)) * n_sources
     return max(1, fallback)
 
 

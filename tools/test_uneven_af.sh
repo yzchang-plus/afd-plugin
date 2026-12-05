@@ -3,8 +3,8 @@
 # 用法: bash tools/test_uneven_af.sh [2a2f|3a2f]
 #   2a2f = 基线;3a2f = 非整除实验
 # 前提: /new_data/cyz/verify030b 环境就绪,afd-plugin 在 test/uneven-af-032
-# 说明: 不设 ASCEND_RT_VISIBLE_DEVICES —— ray 后端由 Ray 统一分配 8 张卡,
-#       两个 serve 的 actor 都从同一个本地 Ray 池拿卡,无需人工分割
+# 说明: mp DP 后端(默认),两个 serve 是独立进程——每侧用独立的
+#       ASCEND_RT_VISIBLE_DEVICES 卡片分片,防止 A/F 双双选卡 0 撞物理设备
 set -uo pipefail
 
 TOPO=${1:-2a2f}
@@ -14,8 +14,8 @@ PORT=6241          # AFD connector rendezvous
 HEALTH_TIMEOUT_MIN=20
 
 case "$TOPO" in
-  2a2f) A_DP=2; A_RANKS=2 ;;
-  3a2f) A_DP=3; A_RANKS=3 ;;
+  2a2f) A_DP=2; A_RANKS=2; A_CARDS="0,1";   F_CARDS="2,3" ;;
+  3a2f) A_DP=3; A_RANKS=3; A_CARDS="0,1,2"; F_CARDS="3,4" ;;
   *) echo "用法: bash $0 [2a2f|3a2f]"; exit 1 ;;
 esac
 F_DP=2; F_RANKS=2
@@ -34,9 +34,10 @@ source /usr/local/Ascend/ascend-toolkit/set_env.sh
 export VLLM_PLUGINS=ascend,afd VLLM_USE_V1=1
 export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
 export ASCEND_GLOBAL_LOG_LEVEL=3
-# 对齐 mn_serve 已知好配置:全卡显式可见(覆盖调用 shell 可能残留的部分卡 export,
-# 否则 Ray 分配与 CANN 视图错位,worker 会拿到空设备区间 → aclInit 107001)
-export ASCEND_RT_VISIBLE_DEVICES=${CARDS:-0,1,2,3,4,5,6,7}
+# mp DP 后端下两个 serve 是独立进程,各自从自己的可见列表从头选卡——
+# 不分侧限卡会双双选中卡 0(A 的 DP0 和 F 的 DP0 撞物理设备,
+# HCCL 报 "same physical device ID")。每侧独立 ASCEND_RT_VISIBLE_DEVICES。
+# 同时覆盖调用 shell 的残留 export,防 Ray/mp 时代的旧值。
 
 AFD_CFG=$(printf '{"afd":{"role":"%s","connector":"CAMP2pAFDConnector","host":"127.0.0.1","port":%d,"num_attention_ranks":%d,"num_ffn_ranks":%d,"compute_gate_on_attention":false}}' ROLE $PORT $A_RANKS $F_RANKS)
 
@@ -45,9 +46,9 @@ COMMON_ARGS="--enforce-eager --max-model-len 4096 --max-num-batched-tokens 16 \
   --distributed-executor-backend uni \
   --enable-expert-parallel"
 
-# ---------- F 侧(端口 8001,不能和 A 的 8000 冲突!) ----------
+# ---------- F 侧(端口 8001;卡 = F_CARDS) ----------
 FFN_CFG=${AFD_CFG/ROLE/ffn}
-nohup vllm serve $MODEL --port 8001 $COMMON_ARGS \
+ASCEND_RT_VISIBLE_DEVICES=$F_CARDS nohup vllm serve $MODEL --port 8001 $COMMON_ARGS \
   --data-parallel-size $F_DP --data-parallel-size-local $F_DP \
   --worker-cls afd_plugin.v1.worker.npu.AFDNPUFFNWorker \
   --additional-config "$FFN_CFG" > /tmp/afd_f_serve.log 2>&1 &
@@ -55,9 +56,9 @@ echo "[$(date +%T)] F 侧已拉起(pid $!),日志 /tmp/afd_f_serve.log"
 
 sleep 5
 
-# ---------- A 侧(端口 8000) ----------
+# ---------- A 侧(端口 8000;卡 = A_CARDS) ----------
 ATTN_CFG=${AFD_CFG/ROLE/attention}
-nohup vllm serve $MODEL --host 127.0.0.1 --port 8000 \
+ASCEND_RT_VISIBLE_DEVICES=$A_CARDS nohup vllm serve $MODEL --host 127.0.0.1 --port 8000 \
   --served-model-name dsv2lite --seed 1024 \
   --kv-cache-memory-bytes 2147483648 $COMMON_ARGS \
   --data-parallel-size $A_DP --data-parallel-size-local $A_DP \

@@ -582,24 +582,27 @@ def _ffn_token_counts_across_ranks(
         if (
             len(attention_counts) >= attention_size
             and attention_size >= ffn_size
-            and attention_size % ffn_size == 0
         ):
-            group_size = int(connector.attn_size) // int(connector.ffn_size)
-            if group_size == 1:
-                # 1:1 mapping: each FFN rank receives its Attention twin's
-                # rows, unpadded.
-                values = [max(1, count) for count in attention_counts]
-            else:
-                # N:1 mapping: the Attention side pads every rank up to the
-                # largest count across all Attention ranks (see
-                # send_attn_output), so every FFN rank receives
-                # ``uniform * group_size`` rows.  Report exactly that count:
-                # it sizes the MC2 xActiveMask, which must match x dim0 or
-                # npu_moe_distribute_dispatch_v2 rejects the step.
-                uniform = max(1, max(attention_counts))
-                values = [uniform * group_size] * int(connector.ffn_size)
+            # Non-divisible A:F included. The strided source count per FFN
+            # rank is ceil((A - f) / F): the first (A % F) FFN ranks own
+            # one extra source (matching the a2e/e2a kernel's
+            # attnToMoeRatio, a2e.h:71-77). This value sizes the MC2
+            # xActiveMask, which must match x dim0 (the a2e output total)
+            # or npu_moe_distribute_dispatch_v2 rejects the step with a
+            # shape mismatch.
+            uniform = max(1, max(attention_counts))
+            values = [
+                uniform * ((attention_size - f + ffn_size - 1) // ffn_size)
+                for f in range(int(connector.ffn_size))
+            ]
         else:
-            values = [max(1, int(fallback))] * ffn_size
+            # Metadata missing entirely: the fallback is a per-Attention-rank
+            # maximum, so scale it by the same strided source count.
+            values = [
+                max(1, int(fallback))
+                * ((attention_size - f + ffn_size - 1) // ffn_size)
+                for f in range(ffn_size)
+            ]
     return torch.tensor(values, dtype=torch.int32, device="cpu")
 
 

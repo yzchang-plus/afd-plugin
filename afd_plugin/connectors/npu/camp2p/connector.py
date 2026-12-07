@@ -1200,7 +1200,15 @@ def _num_tokens_for_ffn_rank(
     """
     counts = _dp_token_counts(dp_metadata_list, stage_idx, attention_size)
     if counts is None:
-        return max(1, fallback)
+        # The kernel size contract: this rank's total = its source count x
+        # the per-source width. The fallback is a per-Attention-rank maximum,
+        # so a multi-source FFN rank must scale it by its strided source
+        # count (ceil for the first attention_size % ffn_size ranks) or the
+        # kernel derives recvBatch = total / attnToMoeRatio against windows
+        # the senders filled with the unscaled width (device-level mismatch,
+        # observed with 3A2F profile_run).
+        n_sources = (attention_size - ffn_rank + ffn_size - 1) // ffn_size
+        return max(1, fallback * n_sources)
     if attention_size == ffn_size:
         # 1:1 mapping: no padding happens on the Attention side.
         return max(1, counts[ffn_rank])

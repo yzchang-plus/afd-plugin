@@ -16,9 +16,11 @@ HEALTH_TIMEOUT_MIN=30
 case "$TOPO" in
   2a2f) A_DP=2; A_RANKS=2; A_CARDS="0,1";   F_CARDS="2,3" ;;
   3a2f) A_DP=3; A_RANKS=3; A_CARDS="0,1,2"; F_CARDS="3,4" ;;
-  *) echo "用法: bash $0 [2a2f|3a2f]"; exit 1 ;;
+  3a3f) A_DP=3; A_RANKS=3; A_CARDS="0,1,2"; F_CARDS="3,4,5"; F_DP=3; F_RANKS=3 ;;
+  4a2f) A_DP=4; A_RANKS=4; A_CARDS="0,1,2,3"; F_CARDS="4,5" ;;
+  *) echo "用法: bash $0 [2a2f|3a2f|3a3f|4a2f]"; exit 1 ;;
 esac
-F_DP=2; F_RANKS=2
+F_DP=${F_DP:-2}; F_RANKS=${F_RANKS:-2}
 
 # ---------- 清场(含 Ray worker;pkill -f vllm 杀不到 ray:: 进程) ----------
 pkill -f vllm 2>/dev/null; sleep 2

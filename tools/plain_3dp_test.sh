@@ -30,6 +30,7 @@ nohup vllm serve $MODEL \
   --gpu-memory-utilization 0.2 \
   --data-parallel-size 3 \
   --distributed-executor-backend uni \
+  --enable-expert-parallel \
   > /tmp/plain_3dp.log 2>&1 &
 
 echo "[$(date +%T)] 纯 vLLM 3DP 已拉起(pid $!),日志 /tmp/plain_3dp.log"
